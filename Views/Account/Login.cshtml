@@ -20,8 +20,10 @@
 
             @Html.ValidationSummary(excludePropertyErrors: true, message: "", htmlAttributes: new { @class = "text-danger mb-3" })
 
-            @using (Html.BeginForm("Login", "Account", FormMethod.Post, new { id = "login-form" }))
-            {
+            <form method="post"
+                  action="@Url.Content("~/Account/Login")"
+                  id="login-form">
+
                 @Html.AntiForgeryToken()
 
                 <!-- USERNAME -->
@@ -88,7 +90,8 @@
                 <button type="submit" class="btn btn-primary w-100">
                     @Localizer["LoginButton"]
                 </button>
-            }
+
+            </form>
         </div>
     </div>
 </div>
