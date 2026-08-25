@@ -425,7 +425,7 @@ namespace KPIMonitor.Controllers
 
             if (fy != null)
             {
-                var currentYear = DateTime.UtcNow.Year;
+                // var currentYear = DateTime.UtcNow.Year;
                 var fiveYearEnd = fy.BaseYear + 4;
 
                 // Load historical facts once for the five-year window.
@@ -438,7 +438,7 @@ namespace KPIMonitor.Controllers
                              && f.Period != null
                              && f.Period.Year >= fy.BaseYear
                              && f.Period.Year <= fiveYearEnd
-                             && f.Period.Year < currentYear)
+                             && f.Period.Year < planYear)
                     .ToListAsync();
 
                 var historicalActuals = historicalFacts
@@ -465,7 +465,7 @@ namespace KPIMonitor.Controllers
                     var year = fy.BaseYear + offset;
 
                     // Past year: use the final actual when it exists.
-                    if (year < currentYear &&
+                    if (year < planYear &&
                         historicalActuals.TryGetValue(year, out var actualValue))
                     {
                         yearTargets.Add(new
