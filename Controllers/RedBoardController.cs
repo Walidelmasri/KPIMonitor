@@ -302,33 +302,72 @@ namespace KPIMonitor.Controllers
                 .FirstOrDefaultAsync();
 
             var yearTargets = new List<object>();
+
             if (fy != null)
             {
-                // void Add(int off, decimal? v)
-                // {
-                //     var year = fy.BaseYear + off;
+                var fiveYearEnd = fy.BaseYear + 4;
 
-                //     var isActual = false;
+                // Load historical facts once for the five-year window.
+                // Completed years use their final Actual (December or Q4).
+                var historicalFacts = await _db.KpiFacts
+                    .Include(f => f.Period)
+                    .AsNoTracking()
+                    .Where(f => f.KpiId == kpiId
+                             && f.IsActive == 1
+                             && f.Period != null
+                             && f.Period.Year >= fy.BaseYear
+                             && f.Period.Year <= fiveYearEnd
+                             && f.Period.Year < planYear)
+                    .ToListAsync();
 
-                //     // ✅ If final period exists for the plan year, use it instead of the year target
-                //     // if (year == planYear && finalPeriodValue.HasValue)
-                //     // {
-                //     //     v = finalPeriodValue.Value;
-                //     //     isActual = true; // 👈 THIS is the missing piece
-                //     // }
+                var historicalActuals = historicalFacts
+                    .GroupBy(f => f.Period!.Year)
+                    .Select(group =>
+                    {
+                        var isMonthlyYear = group.Any(f => f.Period!.MonthNum.HasValue);
 
-                //     if (v.HasValue)
-                //         yearTargets.Add(new { year, value = v.Value, isActual }); // 👈 ADD isActual
-                // }
-                void Add(int off, decimal? v)
+                        var finalFact = isMonthlyYear
+                            ? group.FirstOrDefault(f => f.Period!.MonthNum == 12)
+                            : group.FirstOrDefault(f => f.Period!.QuarterNum == 4);
+
+                        return new
+                        {
+                            Year = group.Key,
+                            Actual = finalFact?.ActualValue
+                        };
+                    })
+                    .Where(x => x.Actual.HasValue)
+                    .ToDictionary(x => x.Year, x => x.Actual!.Value);
+
+                void Add(int offset, decimal? targetValue)
                 {
-                    var year = fy.BaseYear + off;
-                    var currentYear = DateTime.UtcNow.Year;
+                    var year = fy.BaseYear + offset;
 
-                    var isActual = year < currentYear;
+                    // Past year: use the final actual when it exists.
+                    if (year < planYear &&
+                        historicalActuals.TryGetValue(year, out var actualValue))
+                    {
+                        yearTargets.Add(new
+                        {
+                            year,
+                            value = actualValue,
+                            isActual = true
+                        });
 
-                    if (v.HasValue)
-                        yearTargets.Add(new { year, value = v.Value, isActual });
+                        return;
+                    }
+
+                    // Current/future year, or historical year with no final actual:
+                    // preserve the five-year target.
+                    if (targetValue.HasValue)
+                    {
+                        yearTargets.Add(new
+                        {
+                            year,
+                            value = targetValue.Value,
+                            isActual = false
+                        });
+                    }
                 }
 
                 Add(0, fy.Period1Value);
