@@ -20,8 +20,11 @@ namespace KPIMonitor.Services
         private readonly ILogger<KpiFactChangeService> _log;
 
         // Use HTTP for intranet images (avoid blocked https/self-signed in mail clients)
-        private const string InboxUrl = "http://kpimonitor.badea.local/kpimonitor/KpiFactChanges/Inbox";
-        private const string LogoUrl = "http://kpimonitor.badea.local/kpimonitor/images/logo-en.png";
+        private const string InboxUrl =
+            "https://portal.internal.badea.org/kpimonitor/KpiFactChanges/Inbox";
+
+        private const string LogoUrl =
+            "https://portal.internal.badea.org/kpimonitor/images/logo-en.png";
         private const string SubjectPrefix = "(Test email. Do not reply or take any action) ";
 
 
