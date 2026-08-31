@@ -146,7 +146,6 @@ namespace KPIMonitor.Services
                     var bodyHtml = $@"
 <p>Your submitted batch for <em>{WebUtility.HtmlEncode(kpiText)}</em> has been <strong>approved</strong>.</p>
 <p>Year: <strong>{b.Year}</strong> • Frequency: <strong>{(string.IsNullOrWhiteSpace(b.Frequency) ? "-" : WebUtility.HtmlEncode(b.Frequency))}</strong> • Periods: <strong>{WebUtility.HtmlEncode(perText)}</strong></p>
-<p>Rows created: <strong>{b.RowCount}</strong> • Skipped: <strong>{b.SkippedCount}</strong></p>
 <p>Reviewed by <strong>{WebUtility.HtmlEncode(b.ReviewedBy)}</strong> at {DateTime.UtcNow:yyyy-MM-dd HH:mm} (UTC).</p>";
 
                     await _email.SendEmailAsync(editorEmail, subject, HtmlEmail(subject, bodyHtml));
