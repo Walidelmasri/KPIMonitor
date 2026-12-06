@@ -1,0 +1,284 @@
+using System.Globalization;
+using ClosedXML.Excel;
+using KPIMonitor.Models;
+using KPIMonitor.Models.ViewModels.Reporting;
+
+namespace KPIMonitor.Services;
+
+public sealed class ExcelReportService(IWebHostEnvironment environment)
+{
+    private static readonly XLColor Dark = XLColor.FromHtml("#173D35");
+    private static readonly XLColor Green = XLColor.FromHtml("#1CA76A");
+    private static readonly XLColor Pale = XLColor.FromHtml("#E7F3ED");
+    private static readonly XLColor Ink = XLColor.FromHtml("#233B35");
+    private static readonly XLColor Muted = XLColor.FromHtml("#536762");
+    private static readonly XLColor Stripe = XLColor.FromHtml("#F3F7F5");
+    private static readonly XLColor Line = XLColor.FromHtml("#DCE6E1");
+    private static readonly XLColor White = XLColor.White;
+    private const string NumberFormat = "#,##0.###############";
+    private const int LastColumn = 7;
+
+    public byte[] Generate(KpiReportData report, CancellationToken ct = default)
+    {
+        using var workbook = new XLWorkbook();
+        workbook.Properties.Title = $"BADEA Strategic KPI Performance Report | {report.Year}";
+        workbook.Properties.Author = "BADEA | KPI Monitor";
+        var overview = workbook.Worksheets.Add("Overview");
+        Setup(overview);
+        Header(overview, report, "Strategic KPI Performance Report");
+        var logo = Path.Combine(environment.WebRootPath, "images", "logo-en.png");
+        if (File.Exists(logo))
+        {
+            using var image = File.OpenRead(logo);
+            overview.AddPicture(image).MoveTo(overview.Cell(1, 6)).Scale(0.32);
+        }
+
+        Band(overview, 5, 1, LastColumn, "REPORT SCOPE", Dark, White, 11, 25);
+        Note(overview, 6, "Active KPI year plans and active hierarchy / period records for the current year only.");
+        Note(overview, 7, "Source: KPI Monitor Oracle database. Official stored targets, actuals, forecasts, budgets, statuses and KPI comments.");
+        Note(overview, 8, "Blank cells mean no stored value. Zero is a stored zero. Units are displayed as stored; values are not rescaled.");
+        Note(overview, 9, "No performance calculations, charts, historical values or pending approval changes are included.");
+        Note(overview, 10, "English headings and status labels; original database names and comments are retained without translation.");
+        Band(overview, 12, 1, LastColumn, "STORED STATUS LEGEND", Dark, White, 11, 25);
+        var statusCodes = new[] { StatusCodes.Ok, StatusCodes.CatchingUp, StatusCodes.NeedsAttention, StatusCodes.DataMissing };
+        for (var i = 0; i < statusCodes.Length; i++)
+        {
+            var row = 13 + i;
+            var label = StatusPalette.Visual(StatusPalette.Canonicalize(statusCodes[i]));
+            Band(overview, row, 1, 2, label.Label, XLColor.FromHtml(label.Hex), label.Label == "Catching Up" ? Ink : White, 10, 23);
+            Band(overview, row, 3, LastColumn, statusCodes[i], Stripe, Ink, 10, 23, false);
+        }
+
+        Band(overview, 18, 1, LastColumn, "PILLAR DIRECTORY", Dark, White, 11, 25);
+        var indexRow = 19;
+        var pillarNumber = 0;
+        foreach (var pillarGroup in report.Entries.GroupBy(x => x.Pillar.PillarId))
+        {
+            ct.ThrowIfCancellationRequested();
+            var pillar = pillarGroup.First().Pillar;
+            var sheetName = $"Pillar {++pillarNumber}";
+            var ws = workbook.Worksheets.Add(sheetName);
+            Setup(ws);
+            Header(ws, report, "Strategic KPI Performance Report");
+            var title = WithCode(pillar.PillarCode, pillar.PillarName);
+            Band(ws, 5, 1, LastColumn, title, Dark, White, 15, 42);
+            Band(ws, 6, 1, LastColumn, "Back to overview", Pale, Dark, 10, 23);
+            ws.Cell(6, 1).SetHyperlink(new XLHyperlink(overview.Cell(1, 1)));
+
+            Band(overview, indexRow, 1, LastColumn, $"{sheetName}  |  {title}",
+                indexRow % 2 == 0 ? White : Pale, Dark, 12, 36);
+            overview.Cell(indexRow++, 1).SetHyperlink(new XLHyperlink(ws.Cell(1, 1)));
+
+            var row = 8;
+            foreach (var objectiveGroup in pillarGroup.GroupBy(x => x.Objective.ObjectiveId))
+            {
+                var objective = objectiveGroup.First().Objective;
+                Band(ws, row++, 1, LastColumn, $"OBJECTIVE  |  {WithCode(objective.ObjectiveCode, objective.ObjectiveName)}",
+                    Pale, Dark, 12, 42);
+                row++;
+                foreach (var entry in objectiveGroup)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    WriteKpi(ws, ref row, entry);
+                }
+                row++;
+            }
+        }
+
+        if (pillarNumber == 0)
+            Note(overview, indexRow, "No active KPI year plans were found for this reporting year.");
+
+        ct.ThrowIfCancellationRequested();
+        using var output = new MemoryStream();
+        workbook.SaveAs(output);
+        return output.ToArray();
+    }
+
+    private static void Setup(IXLWorksheet ws)
+    {
+        ws.ShowGridLines = false;
+        ws.ShowZeros = true;
+        ws.RightToLeft = false;
+        ws.Style.Font.FontName = "Calibri";
+        ws.Style.Font.FontSize = 11;
+        ws.Style.Font.FontColor = Ink;
+        ws.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+        ws.TabColor = Green;
+        var widths = new double[] { 19, 19, 19, 19, 19, 25, 23 };
+        for (var i = 0; i < widths.Length; i++)
+            ws.Column(i + 1).Width = widths[i];
+        ws.SheetView.FreezeRows(3);
+        ws.PageSetup.PageOrientation = XLPageOrientation.Landscape;
+        ws.PageSetup.FitToPages(1, 0);
+    }
+
+    private static void Header(IXLWorksheet ws, KpiReportData report, string title)
+    {
+        Band(ws, 1, 1, 5, "BADEA  /  STRATEGIC MONITORING", Dark, White, 12, 27);
+        Band(ws, 2, 1, 5, title, Dark, White, 20, 36);
+        Band(ws, 3, 1, 5,
+            $"REPORTING YEAR  {report.Year}     |     Generated {report.GeneratedUtc.ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture)} UTC",
+            Green, White, 10, 24);
+    }
+
+    private static void WriteKpi(IXLWorksheet ws, ref int row, KpiReportEntry entry)
+    {
+        var plan = entry.Plan;
+        Band(ws, row++, 1, LastColumn, WithCode(entry.Kpi.KpiCode, entry.Kpi.KpiName), Dark, White, 12, 44);
+        Pair(ws, row++, "Frequency", plan.Frequency, "Unit", plan.Unit);
+        Pair(ws, row++, "Annual target", plan.AnnualTarget, "Annual budget", plan.AnnualBudget);
+        Pair(ws, row++, "Priority", plan.Priority, "Target direction", plan.TargetDirection switch
+        {
+            1 => "Higher is better (1)",
+            -1 => "Lower is better (-1)",
+            _ => plan.TargetDirection.ToString(CultureInfo.InvariantCulture)
+        });
+        Pair(ws, row++, "Owner", Person(plan.Owner, plan.OwnerEmpId), "Editor", Person(plan.Editor, plan.EditorEmpId));
+        Pair(ws, row++, "Editor 2", Person(plan.Editor2, plan.Editor2EmpId), "Year plan ID", plan.KpiYearPlanId.ToString(CultureInfo.InvariantCulture));
+        row++;
+
+        var headers = new[] { "Period", "Target", "Actual", "Forecast", "Budget", "Status", "Stored status code" };
+        var heading = ws.Range(row, 1, row, LastColumn);
+        heading.Style.Fill.BackgroundColor = Green;
+        heading.Style.Font.FontColor = White;
+        heading.Style.Font.Bold = true;
+        heading.Style.Alignment.WrapText = true;
+        ws.Row(row).Height = 27;
+        for (var i = 0; i < headers.Length; i++)
+            Text(ws.Cell(row, i + 1), headers[i]);
+        row++;
+
+        var factIndex = 0;
+        foreach (var item in entry.Facts)
+        {
+            var fact = item.Fact;
+            var range = ws.Range(row, 1, row, LastColumn);
+            range.Style.Fill.BackgroundColor = factIndex++ % 2 == 0 ? White : Stripe;
+            range.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
+            range.Style.Border.BottomBorderColor = Line;
+            ws.Row(row).Height = 36;
+            range.Style.Alignment.WrapText = true;
+            Text(ws.Cell(row, 1), PeriodLabel(item.Period));
+            Number(ws.Cell(row, 2), fact.TargetValue);
+            Number(ws.Cell(row, 3), fact.ActualValue);
+            Number(ws.Cell(row, 4), fact.ForecastValue);
+            Number(ws.Cell(row, 5), fact.Budget);
+            ws.Cell(row, 3).Style.Font.Bold = true;
+            var canonical = StatusPalette.Canonicalize(fact.StatusCode?.Trim());
+            if (canonical.Length != 0)
+            {
+                var visual = StatusPalette.Visual(canonical);
+                Text(ws.Cell(row, 6), visual.Label);
+                ws.Cell(row, 6).Style.Fill.BackgroundColor = XLColor.FromHtml(visual.Hex);
+                ws.Cell(row, 6).Style.Font.FontColor = canonical == "orange" ? Ink : White;
+                ws.Cell(row, 6).Style.Font.Bold = true;
+            }
+            else if (!string.IsNullOrWhiteSpace(fact.StatusCode))
+            {
+                Text(ws.Cell(row, 6), "Unmapped status");
+            }
+            Text(ws.Cell(row, 7), fact.StatusCode);
+            row++;
+        }
+
+        if (entry.Facts.Count == 0)
+            Note(ws, row++, "No active periodic fact rows stored for this year plan.");
+
+        row++;
+        Band(ws, row++, 1, LastColumn, "KPI COMMENT", Pale, Dark, 10, 22);
+        if (string.IsNullOrEmpty(entry.Comment))
+            Note(ws, row++, "No comment stored.");
+        else
+            foreach (var part in CommentParts(entry.Comment))
+            {
+                var height = Math.Min(400, Math.Max(32, 16 * (part.Length / 95 + part.Count(c => c == '\n') + part.Count(c => c == '\r') + 2)));
+                Band(ws, row++, 1, LastColumn, part, Stripe, Ink, 11, height, false);
+            }
+        row += 2;
+    }
+
+    private static void Pair(IXLWorksheet ws, int row, string label1, object? value1, string label2, object? value2)
+    {
+        Band(ws, row, 1, 1, label1, Pale, Muted, 10, 34);
+        Band(ws, row, 4, 4, label2, Pale, Muted, 10, 34);
+        Field(ws, row, 2, 3, value1);
+        Field(ws, row, 5, 7, value2);
+    }
+
+    private static void Field(IXLWorksheet ws, int row, int from, int to, object? value)
+    {
+        var range = ws.Range(row, from, row, to).Merge();
+        range.Style.Fill.BackgroundColor = Stripe;
+        range.Style.Alignment.WrapText = true;
+        var cell = ws.Cell(row, from);
+        switch (value)
+        {
+            case decimal number: Number(cell, number); break;
+            case int integer: Number(cell, integer); break;
+            case string text: Text(cell, text); break;
+        }
+    }
+
+    private static void Band(IXLWorksheet ws, int row, int from, int to, string value,
+        XLColor background, XLColor foreground, double size, double height, bool bold = true)
+    {
+        var range = ws.Range(row, from, row, to);
+        if (from != to) range.Merge();
+        range.Style.Fill.BackgroundColor = background;
+        range.Style.Font.FontColor = foreground;
+        range.Style.Font.FontSize = size;
+        range.Style.Font.Bold = bold;
+        range.Style.Alignment.WrapText = true;
+        ws.Row(row).Height = height;
+        Text(ws.Cell(row, from), value);
+    }
+
+    private static void Note(IXLWorksheet ws, int row, string value)
+        => Band(ws, row, 1, LastColumn, value, Stripe, Muted, 10, 30, false);
+
+    private static void Text(IXLCell cell, string? value)
+    {
+        if (value is not null) cell.Value = value;
+    }
+
+    private static void Number(IXLCell cell, decimal? value)
+    {
+        if (value.HasValue) cell.Value = (double)value.Value;
+        cell.Style.NumberFormat.Format = NumberFormat;
+        cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+    }
+
+    private static string WithCode(string? code, string name)
+        => string.IsNullOrWhiteSpace(code) ? name : $"{code}  —  {name}";
+
+    private static string? Person(string? name, string? employeeId)
+        => !string.IsNullOrWhiteSpace(name) ? name : employeeId;
+
+    private static string PeriodLabel(DimPeriod period)
+    {
+        if (period.MonthNum is >= 1 and <= 12)
+            return CultureInfo.InvariantCulture.DateTimeFormat.GetMonthName(period.MonthNum.Value);
+        if (period.QuarterNum.HasValue) return $"Q{period.QuarterNum.Value}";
+        if (period.MonthNum.HasValue) return $"Month {period.MonthNum.Value}";
+        return period.Year.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static IEnumerable<string> CommentParts(string comment)
+    {
+        var start = 0;
+        while (start < comment.Length)
+        {
+            var end = start;
+            var breaks = 0;
+            while (end < comment.Length && end - start < 600 && breaks < 10)
+            {
+                if (comment[end] is '\r' or '\n') breaks++;
+                end++;
+            }
+            if (end < comment.Length && char.IsHighSurrogate(comment[end - 1]) && char.IsLowSurrogate(comment[end])) end++;
+            if (end < comment.Length && comment[end - 1] == '\r' && comment[end] == '\n') end++;
+            yield return comment[start..end];
+            start = end;
+        }
+    }
+}

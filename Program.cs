@@ -47,6 +47,8 @@ builder.Services.AddScoped<IKpiStatusService, KpiStatusService>();
 builder.Services.AddScoped<IEmailSender, EmailSenderService>();
 builder.Services.AddScoped<IAdAuthenticator, LdapAdAuthenticator>();
 builder.Services.AddSingleton<TargetEditLockState>();
+builder.Services.AddScoped<KpiReportService>();
+builder.Services.AddScoped<ExcelReportService>();
 
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(o =>

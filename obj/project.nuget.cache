@@ -1,9 +1,14 @@
 {
   "version": 2,
-  "dgSpecHash": "wdMYyLr1Dd4=",
+  "dgSpecHash": "OBIIQCY1FwI=",
   "success": true,
   "projectFilePath": "/Users/walidsalem/BADEA/KPIMonitor/KPIMonitor.csproj",
   "expectedPackageFiles": [
+    "/Users/walidsalem/.nuget/packages/closedxml/0.105.1/closedxml.0.105.1.nupkg.sha512",
+    "/Users/walidsalem/.nuget/packages/closedxml.parser/2.0.0/closedxml.parser.2.0.0.nupkg.sha512",
+    "/Users/walidsalem/.nuget/packages/documentformat.openxml/3.1.1/documentformat.openxml.3.1.1.nupkg.sha512",
+    "/Users/walidsalem/.nuget/packages/documentformat.openxml.framework/3.1.1/documentformat.openxml.framework.3.1.1.nupkg.sha512",
+    "/Users/walidsalem/.nuget/packages/excelnumberformat/1.1.0/excelnumberformat.1.1.0.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/humanizer.core/2.14.1/humanizer.core.2.14.1.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/microsoft.bcl.asyncinterfaces/7.0.0/microsoft.bcl.asyncinterfaces.7.0.0.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/microsoft.build.framework/17.8.3/microsoft.build.framework.17.8.3.nupkg.sha512",
@@ -33,6 +38,8 @@
     "/Users/walidsalem/.nuget/packages/oracle.entityframeworkcore/9.23.60/oracle.entityframeworkcore.9.23.60.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/oracle.manageddataaccess.core/23.6.1/oracle.manageddataaccess.core.23.6.1.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/questpdf/2025.7.1/questpdf.2025.7.1.nupkg.sha512",
+    "/Users/walidsalem/.nuget/packages/rbush.signed/4.0.0/rbush.signed.4.0.0.nupkg.sha512",
+    "/Users/walidsalem/.nuget/packages/sixlabors.fonts/1.0.0/sixlabors.fonts.1.0.0.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/system.codedom/6.0.0/system.codedom.6.0.0.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/system.collections.immutable/7.0.0/system.collections.immutable.7.0.0.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/system.composition/7.0.0/system.composition.7.0.0.nupkg.sha512",
@@ -46,6 +53,7 @@
     "/Users/walidsalem/.nuget/packages/system.diagnostics.performancecounter/8.0.0/system.diagnostics.performancecounter.8.0.0.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/system.directoryservices.protocols/9.0.8/system.directoryservices.protocols.9.0.8.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/system.formats.asn1/8.0.1/system.formats.asn1.8.0.1.nupkg.sha512",
+    "/Users/walidsalem/.nuget/packages/system.io.packaging/8.0.1/system.io.packaging.8.0.1.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/system.io.pipelines/7.0.0/system.io.pipelines.7.0.0.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/system.reflection.metadata/7.0.0/system.reflection.metadata.7.0.0.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/system.runtime.compilerservices.unsafe/6.0.0/system.runtime.compilerservices.unsafe.6.0.0.nupkg.sha512",
@@ -53,9 +61,9 @@
     "/Users/walidsalem/.nuget/packages/system.security.cryptography.protecteddata/8.0.0/system.security.cryptography.protecteddata.8.0.0.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/system.text.json/9.0.8/system.text.json.9.0.8.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/system.threading.channels/7.0.0/system.threading.channels.7.0.0.nupkg.sha512",
-    "/Users/walidsalem/.nuget/packages/microsoft.netcore.app.ref/9.0.11/microsoft.netcore.app.ref.9.0.11.nupkg.sha512",
     "/Users/walidsalem/.nuget/packages/microsoft.aspnetcore.app.ref/9.0.11/microsoft.aspnetcore.app.ref.9.0.11.nupkg.sha512",
-    "/Users/walidsalem/.nuget/packages/microsoft.netcore.app.host.osx-arm64/9.0.11/microsoft.netcore.app.host.osx-arm64.9.0.11.nupkg.sha512"
+    "/Users/walidsalem/.nuget/packages/microsoft.netcore.app.host.osx-arm64/9.0.11/microsoft.netcore.app.host.osx-arm64.9.0.11.nupkg.sha512",
+    "/Users/walidsalem/.nuget/packages/microsoft.netcore.app.ref/9.0.11/microsoft.netcore.app.ref.9.0.11.nupkg.sha512"
   ],
   "logs": []
 }
