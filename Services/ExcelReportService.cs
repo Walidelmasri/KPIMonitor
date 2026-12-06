@@ -16,7 +16,7 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
     private static readonly XLColor Line = XLColor.FromHtml("#DCE6E1");
     private static readonly XLColor White = XLColor.White;
     private const string NumberFormat = "#,##0.###############";
-    private const int LastColumn = 7;
+    private const int LastColumn = 6;
 
     public byte[] Generate(KpiReportData report, CancellationToken ct = default)
     {
@@ -35,18 +35,19 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
 
         Band(overview, 5, 1, LastColumn, "REPORT SCOPE", Dark, White, 11, 25);
         Note(overview, 6, "Active KPI year plans and active hierarchy / period records for the current year only.");
-        Note(overview, 7, "Source: KPI Monitor Oracle database. Official stored targets, actuals, forecasts, budgets, statuses and KPI comments.");
+        Note(overview, 7, "Source: KPI Monitor Oracle database. Official stored annual and five-year targets, actuals, forecasts, budgets, statuses and KPI comments.");
         Note(overview, 8, "Blank cells mean no stored value. Zero is a stored zero. Units are displayed as stored; values are not rescaled.");
-        Note(overview, 9, "No performance calculations, charts, historical values or pending approval changes are included.");
+        Note(overview, 9, "No performance calculations, charts, historical actuals or pending approval changes are included.");
         Note(overview, 10, "English headings and status labels; original database names and comments are retained without translation.");
+        Note(overview, 11, "Five-year targets are the stored year/value pairs from the newest active plan covering the reporting year.");
         Band(overview, 12, 1, LastColumn, "STORED STATUS LEGEND", Dark, White, 11, 25);
         var statusCodes = new[] { StatusCodes.Ok, StatusCodes.CatchingUp, StatusCodes.NeedsAttention, StatusCodes.DataMissing };
         for (var i = 0; i < statusCodes.Length; i++)
         {
             var row = 13 + i;
             var label = StatusPalette.Visual(StatusPalette.Canonicalize(statusCodes[i]));
-            Band(overview, row, 1, 2, label.Label, XLColor.FromHtml(label.Hex), label.Label == "Catching Up" ? Ink : White, 10, 23);
-            Band(overview, row, 3, LastColumn, statusCodes[i], Stripe, Ink, 10, 23, false);
+            Band(overview, row, 1, LastColumn, label.Label, XLColor.FromHtml(label.Hex), label.Label == "Catching Up" ? Ink : White, 10, 23);
+            overview.Range(row, 1, row, LastColumn).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         }
 
         Band(overview, 18, 1, LastColumn, "PILLAR DIRECTORY", Dark, White, 11, 25);
@@ -79,7 +80,7 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
                 foreach (var entry in objectiveGroup)
                 {
                     ct.ThrowIfCancellationRequested();
-                    WriteKpi(ws, ref row, entry);
+                    WriteKpi(ws, ref row, entry, report.Year);
                 }
                 row++;
             }
@@ -104,7 +105,7 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
         ws.Style.Font.FontColor = Ink;
         ws.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
         ws.TabColor = Green;
-        var widths = new double[] { 19, 19, 19, 19, 19, 25, 23 };
+        var widths = new double[] { 19, 19, 19, 19, 19, 25 };
         for (var i = 0; i < widths.Length; i++)
             ws.Column(i + 1).Width = widths[i];
         ws.SheetView.FreezeRows(3);
@@ -117,11 +118,11 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
         Band(ws, 1, 1, 5, "BADEA  /  STRATEGIC MONITORING", Dark, White, 12, 27);
         Band(ws, 2, 1, 5, title, Dark, White, 20, 36);
         Band(ws, 3, 1, 5,
-            $"REPORTING YEAR  {report.Year}     |     Generated {report.GeneratedUtc.ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture)} UTC",
+            $"REPORTING YEAR  {report.Year}     |     Generated {report.GeneratedRiyadh.ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture)} Riyadh (UTC+03:00)",
             Green, White, 10, 24);
     }
 
-    private static void WriteKpi(IXLWorksheet ws, ref int row, KpiReportEntry entry)
+    private static void WriteKpi(IXLWorksheet ws, ref int row, KpiReportEntry entry, int year)
     {
         var plan = entry.Plan;
         Band(ws, row++, 1, LastColumn, WithCode(entry.Kpi.KpiCode, entry.Kpi.KpiName), Dark, White, 12, 44);
@@ -135,14 +136,19 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
         });
         Pair(ws, row++, "Owner", Person(plan.Owner, plan.OwnerEmpId), "Editor", Person(plan.Editor, plan.EditorEmpId));
         Pair(ws, row++, "Editor 2", Person(plan.Editor2, plan.Editor2EmpId), "Year plan ID", plan.KpiYearPlanId.ToString(CultureInfo.InvariantCulture));
+        ws.Range(row - 1, 5, row - 1, LastColumn).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         row++;
 
-        var headers = new[] { "Period", "Target", "Actual", "Forecast", "Budget", "Status", "Stored status code" };
+        WriteFiveYearTargets(ws, ref row, entry.FiveYearTarget, year);
+        row++;
+
+        var headers = new[] { "Period", "Target", "Actual", "Forecast", "Budget", "Status" };
         var heading = ws.Range(row, 1, row, LastColumn);
         heading.Style.Fill.BackgroundColor = Green;
         heading.Style.Font.FontColor = White;
         heading.Style.Font.Bold = true;
         heading.Style.Alignment.WrapText = true;
+        heading.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         ws.Row(row).Height = 27;
         for (var i = 0; i < headers.Length; i++)
             Text(ws.Cell(row, i + 1), headers[i]);
@@ -158,6 +164,7 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
             range.Style.Border.BottomBorderColor = Line;
             ws.Row(row).Height = 36;
             range.Style.Alignment.WrapText = true;
+            range.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
             Text(ws.Cell(row, 1), PeriodLabel(item.Period));
             Number(ws.Cell(row, 2), fact.TargetValue);
             Number(ws.Cell(row, 3), fact.ActualValue);
@@ -177,7 +184,6 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
             {
                 Text(ws.Cell(row, 6), "Unmapped status");
             }
-            Text(ws.Cell(row, 7), fact.StatusCode);
             row++;
         }
 
@@ -197,12 +203,47 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
         row += 2;
     }
 
+    private static void WriteFiveYearTargets(IXLWorksheet ws, ref int row, KpiFiveYearTarget? target, int year)
+    {
+        Band(ws, row++, 1, LastColumn, "FIVE-YEAR STRATEGIC TARGETS", Pale, Dark, 10, 24);
+        if (target is null)
+        {
+            Note(ws, row++, "No active five-year target plan stored for this reporting year.");
+            return;
+        }
+
+        var years = new[] { target.Period1, target.Period2, target.Period3, target.Period4, target.Period5 };
+        var values = new[] { target.Period1Value, target.Period2Value, target.Period3Value, target.Period4Value, target.Period5Value };
+        Band(ws, row, 1, 1, "Year", Pale, Dark, 10, 26);
+        Band(ws, row + 1, 1, 1, "Target", Pale, Dark, 10, 32);
+        for (var i = 0; i < years.Length; i++)
+        {
+            var column = i + 2;
+            var current = years[i] == year;
+            var header = ws.Cell(row, column);
+            if (years[i].HasValue) header.Value = years[i].GetValueOrDefault();
+            header.Style.NumberFormat.Format = "0";
+            header.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            header.Style.Fill.BackgroundColor = current ? Dark : Green;
+            header.Style.Font.FontColor = White;
+            header.Style.Font.Bold = true;
+
+            var value = ws.Cell(row + 1, column);
+            Number(value, values[i]);
+            value.Style.Fill.BackgroundColor = current ? Pale : Stripe;
+            value.Style.Font.Bold = true;
+            value.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
+            value.Style.Border.BottomBorderColor = Line;
+        }
+        row += 2;
+    }
+
     private static void Pair(IXLWorksheet ws, int row, string label1, object? value1, string label2, object? value2)
     {
         Band(ws, row, 1, 1, label1, Pale, Muted, 10, 34);
         Band(ws, row, 4, 4, label2, Pale, Muted, 10, 34);
         Field(ws, row, 2, 3, value1);
-        Field(ws, row, 5, 7, value2);
+        Field(ws, row, 5, LastColumn, value2);
     }
 
     private static void Field(IXLWorksheet ws, int row, int from, int to, object? value)
@@ -213,8 +254,14 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
         var cell = ws.Cell(row, from);
         switch (value)
         {
-            case decimal number: Number(cell, number); break;
-            case int integer: Number(cell, integer); break;
+            case decimal number:
+                Number(cell, number);
+                range.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                break;
+            case int integer:
+                Number(cell, integer);
+                range.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+                break;
             case string text: Text(cell, text); break;
         }
     }
@@ -245,7 +292,7 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
     {
         if (value.HasValue) cell.Value = (double)value.Value;
         cell.Style.NumberFormat.Format = NumberFormat;
-        cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+        cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
     }
 
     private static string WithCode(string? code, string name)

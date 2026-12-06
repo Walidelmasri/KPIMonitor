@@ -8,8 +8,8 @@ public sealed class KpiReportService(AppDbContext db)
 {
     public async Task<KpiReportData> GetCurrentYearAsync(CancellationToken ct = default)
     {
-        var generatedUtc = DateTime.UtcNow;
-        var year = generatedUtc.Year;
+        var generatedRiyadh = DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(3));
+        var year = generatedRiyadh.Year;
 
         var eligible =
             from plan in db.KpiYearPlans.AsNoTracking()
@@ -24,7 +24,7 @@ public sealed class KpiReportService(AppDbContext db)
 
         var plans = await eligible.ToListAsync(ct);
         if (plans.Count == 0)
-            return new KpiReportData(year, generatedUtc, Array.Empty<KpiReportEntry>());
+            return new KpiReportData(year, generatedRiyadh, Array.Empty<KpiReportEntry>());
 
         var facts = await (
             from fact in db.KpiFacts.AsNoTracking()
@@ -38,6 +38,16 @@ public sealed class KpiReportService(AppDbContext db)
             from comment in db.KpiYearPlanComments.AsNoTracking()
             join plan in eligible on comment.KpiYearPlanId equals plan.Plan.KpiYearPlanId
             select new { comment.KpiYearPlanId, comment.CommentText }).ToListAsync(ct);
+
+        var eligibleKpiIds = eligible.Select(x => x.Kpi.KpiId).Distinct();
+        var fiveYearTargets = await db.KpiFiveYearTargets.AsNoTracking()
+            .Where(t => t.IsActive == 1 && t.BaseYear <= year && t.BaseYear >= year - 4
+                && eligibleKpiIds.Contains(t.KpiId))
+            .ToListAsync(ct);
+
+        var fiveYearByKpi = fiveYearTargets.GroupBy(t => t.KpiId)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(t => t.BaseYear)
+                .ThenByDescending(t => t.KpiFiveYearTargetId).First());
 
         var factsByPlan = facts.ToLookup(x => x.Fact.KpiYearPlanId);
         var commentsByPlan = comments.ToDictionary(x => x.KpiYearPlanId, x => x.CommentText);
@@ -57,9 +67,10 @@ public sealed class KpiReportService(AppDbContext db)
                     .ThenBy(f => f.Period.PeriodId)
                     .ThenBy(f => f.Fact.KpiFactId)
                     .Select(f => new KpiReportFact(f.Fact, f.Period)).ToList(),
-                commentsByPlan.GetValueOrDefault(x.Plan.KpiYearPlanId)))
+                commentsByPlan.GetValueOrDefault(x.Plan.KpiYearPlanId),
+                fiveYearByKpi.GetValueOrDefault(x.Kpi.KpiId)))
             .ToList();
 
-        return new KpiReportData(year, generatedUtc, entries);
+        return new KpiReportData(year, generatedRiyadh, entries);
     }
 }

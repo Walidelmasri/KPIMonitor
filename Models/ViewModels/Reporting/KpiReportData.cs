@@ -2,7 +2,7 @@ using KPIMonitor.Models;
 
 namespace KPIMonitor.Models.ViewModels.Reporting;
 
-public sealed record KpiReportData(int Year, DateTime GeneratedUtc, IReadOnlyList<KpiReportEntry> Entries);
+public sealed record KpiReportData(int Year, DateTimeOffset GeneratedRiyadh, IReadOnlyList<KpiReportEntry> Entries);
 
 public sealed record KpiReportEntry(
     DimPillar Pillar,
@@ -10,6 +10,7 @@ public sealed record KpiReportEntry(
     DimKpi Kpi,
     KpiYearPlan Plan,
     IReadOnlyList<KpiReportFact> Facts,
-    string? Comment);
+    string? Comment,
+    KpiFiveYearTarget? FiveYearTarget);
 
 public sealed record KpiReportFact(KpiFact Fact, DimPeriod Period);
