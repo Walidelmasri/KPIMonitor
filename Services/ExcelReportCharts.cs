@@ -8,7 +8,7 @@ namespace KPIMonitor.Services;
 
 internal sealed record ReportSeries(string Name, string Color, bool Line, bool Dashed, decimal?[] Values);
 internal sealed record ReportChart(string Sheet, string Title, string[] Labels, ReportSeries[] Series,
-    int StartRow = 0, int EndRow = 0, decimal? Min = null, decimal? Max = null)
+    int StartRow = 0, int EndRow = 0, decimal? Min = null, decimal? Max = null, int StartColumn = 0, int EndColumn = 6)
 {
     public static ReportChart Create(string sheet, KpiReportEntry entry, IReadOnlyList<KpiReportEntry> selected, Func<DimPeriod, string> periodLabel)
     {
@@ -42,7 +42,10 @@ internal sealed record ReportChart(string Sheet, string Title, string[] Labels, 
                 yearActual.Add(finalActual); yearTarget.Add(finalActual.HasValue ? null : values[i]);
             }
         }
-        return new ReportChart(sheet, $"{entry.Year} | {entry.Plan.Unit} | Plan {entry.Plan.KpiYearPlanId.ToString(CultureInfo.InvariantCulture)}", labels.ToArray(), new[]
+        var title = string.IsNullOrWhiteSpace(entry.Plan.Unit)
+            ? $"{entry.Year} — Performance"
+            : $"{entry.Year} — Performance ({entry.Plan.Unit})";
+        return new ReportChart(sheet, title, labels.ToArray(), new[]
         {
             new ReportSeries("Actual", "800080", false, false, actual.ToArray()),
             new ReportSeries("Target", "7A7A7A", true, false, target.ToArray()),
@@ -139,8 +142,8 @@ internal static class ExcelReportCharts
     }
 
     private static XElement Anchor(ReportChart chart, int id, string relId) => DE("twoCellAnchor",
-        DE("from", DE("col", 0), DE("colOff", 0), DE("row", chart.StartRow), DE("rowOff", 0)),
-        DE("to", DE("col", 6), DE("colOff", 0), DE("row", chart.EndRow), DE("rowOff", 0)),
+        DE("from", DE("col", chart.StartColumn), DE("colOff", 0), DE("row", chart.StartRow), DE("rowOff", 0)),
+        DE("to", DE("col", chart.EndColumn), DE("colOff", 0), DE("row", chart.EndRow), DE("rowOff", 0)),
         DE("graphicFrame", new XAttribute("macro", ""),
             DE("nvGraphicFramePr", DE("cNvPr", new XAttribute("id", id), new XAttribute("name", "KPI chart " + id)), DE("cNvGraphicFramePr")),
             DE("xfrm", new XElement(A + "off", new XAttribute("x", 0), new XAttribute("y", 0)), new XElement(A + "ext", new XAttribute("cx", 0), new XAttribute("cy", 0))),
@@ -153,9 +156,10 @@ internal static class ExcelReportCharts
         var ser = E("ser", V("idx", idx), V("order", idx), E("tx", E("v", series.Name)));
         if (series.Line)
         {
-            var line = new XElement(A + "ln", new XAttribute("w", 25400), Fill(series.Color));
+            var line = new XElement(A + "ln", new XAttribute("w", 38100), Fill(series.Color));
             if (series.Dashed) line.Add(new XElement(A + "prstDash", new XAttribute("val", "dash")));
-            ser.Add(E("spPr", line), E("marker", V("symbol", "circle"), V("size", 4), E("spPr", Fill(series.Color))));
+            ser.Add(E("spPr", line), E("marker", V("symbol", "circle"), V("size", 8), E("spPr", Fill(series.Color), new XElement(A + "ln", new XAttribute("w", 12700), Fill("FFFFFF")))));
+            ser.Add(DataLabels(series.Dashed ? "b" : "t", series.Dashed ? "A64A00" : "343434", 1100, true));
         }
         else ser.Add(E("spPr", Fill(series.Color)));
         ser.Add(E("cat", E("strLit", V("ptCount", chart.Labels.Length), chart.Labels.Select((label, i) => E("pt", new XAttribute("idx", i), E("v", label))))),
@@ -163,21 +167,31 @@ internal static class ExcelReportCharts
         if (series.Line) ser.Add(V("smooth", 1));
         return ser;
     }
-    private static XElement DataLabels() => E("dLbls", V("showLegendKey", 0), V("showVal", 1), V("showCatName", 0), V("showSerName", 0), V("showPercent", 0), V("showBubbleSize", 0));
+    private static XElement TextProperties(string color, int size, bool bold) => E("txPr",
+        new XElement(A + "bodyPr"), new XElement(A + "lstStyle"),
+        new XElement(A + "p", new XElement(A + "pPr", new XElement(A + "defRPr",
+            new XAttribute("sz", size), new XAttribute("b", bold ? 1 : 0), Fill(color))),
+            new XElement(A + "endParaRPr", new XAttribute("lang", "en-US"))));
+
+    private static XElement DataLabels(string position, string color, int size, bool whiteBackground = false) => E("dLbls",
+        new XElement(C + "numFmt", new XAttribute("formatCode", "General"), new XAttribute("sourceLinked", 0)),
+        whiteBackground ? E("spPr", Fill("FFFFFF"), new XElement(A + "ln", new XElement(A + "noFill"))) : null!,
+        TextProperties(color, size, true), V("dLblPos", position),
+        V("showLegendKey", 0), V("showVal", 1), V("showCatName", 0), V("showSerName", 0), V("showPercent", 0), V("showBubbleSize", 0));
     private static XDocument ChartXml(ReportChart chart)
     {
         const int catId = 100, valId = 101;
         var indexed = chart.Series.Select((series, i) => (series, i)).ToList();
         var bar = E("barChart", V("barDir", "col"), V("grouping", "stacked"), V("varyColors", 0),
-            indexed.Where(x => !x.series.Line).Select(x => Series(chart, x.series, x.i)), DataLabels(), V("gapWidth", 70), V("overlap", 100), V("axId", catId), V("axId", valId));
-        var line = E("lineChart", V("grouping", "standard"), V("varyColors", 0), indexed.Where(x => x.series.Line).Select(x => Series(chart, x.series, x.i)), DataLabels(), V("marker", 1), V("smooth", 1), V("axId", catId), V("axId", valId));
+            indexed.Where(x => !x.series.Line).Select(x => Series(chart, x.series, x.i)), DataLabels("ctr", "FFFFFF", 1200), V("gapWidth", 55), V("overlap", 100), V("axId", catId), V("axId", valId));
+        var line = E("lineChart", V("grouping", "standard"), V("varyColors", 0), indexed.Where(x => x.series.Line).Select(x => Series(chart, x.series, x.i)), V("marker", 1), V("smooth", 1), V("axId", catId), V("axId", valId));
         var scaling = E("scaling", V("orientation", "minMax"));
         if (chart.Max.HasValue) scaling.Add(V("max", chart.Max.Value.ToString(Inv)));
         if (chart.Min.HasValue) scaling.Add(V("min", chart.Min.Value.ToString(Inv)));
-        var cat = E("catAx", V("axId", catId), E("scaling", V("orientation", "minMax")), V("delete", 0), V("axPos", "b"), V("majorTickMark", "none"), V("minorTickMark", "none"), V("tickLblPos", "low"), V("crossAx", valId), V("crosses", "autoZero"), V("auto", 1), V("lblAlgn", "ctr"), V("lblOffset", 100));
+        var cat = E("catAx", V("axId", catId), E("scaling", V("orientation", "minMax")), V("delete", 0), V("axPos", "b"), V("majorTickMark", "none"), V("minorTickMark", "none"), V("tickLblPos", "low"), TextProperties("343434", 1100, false), V("crossAx", valId), V("crosses", "autoZero"), V("auto", 1), V("lblAlgn", "ctr"), V("lblOffset", 100));
         var val = E("valAx", V("axId", valId), scaling, V("delete", 1), V("axPos", "l"), V("majorTickMark", "none"), V("minorTickMark", "none"), V("tickLblPos", "none"), V("crossAx", catId), V("crosses", "autoZero"), V("crossBetween", "between"));
-        var title = E("title", E("tx", E("rich", new XElement(A + "bodyPr"), new XElement(A + "lstStyle"), new XElement(A + "p", new XElement(A + "r", new XElement(A + "t", chart.Title))))), V("overlay", 0));
+        var title = E("title", E("tx", E("rich", new XElement(A + "bodyPr"), new XElement(A + "lstStyle"), new XElement(A + "p", new XElement(A + "r", new XElement(A + "rPr", new XAttribute("sz", 1500), new XAttribute("b", 1), Fill("173D35")), new XElement(A + "t", chart.Title))))), V("overlay", 0));
         return new XDocument(E("chartSpace", new XAttribute(XNamespace.Xmlns + "c", C), new XAttribute(XNamespace.Xmlns + "a", A), new XAttribute(XNamespace.Xmlns + "r", R),
-            E("chart", title, E("plotArea", E("layout"), bar, line, cat, val), E("legend", V("legendPos", "t"), V("overlay", 0)), V("plotVisOnly", 1), V("dispBlanksAs", "gap"), V("showDLblsOverMax", 0))));
+            E("chart", title, E("plotArea", E("layout"), bar, line, cat, val), E("legend", V("legendPos", "t"), V("overlay", 0), TextProperties("343434", 1100, false)), V("plotVisOnly", 1), V("dispBlanksAs", "gap"), V("showDLblsOverMax", 0))));
     }
 }

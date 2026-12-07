@@ -17,6 +17,7 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
     private static readonly XLColor White = XLColor.White;
     private const string NumberFormat = "#,##0.###############";
     private const int LastColumn = 6;
+    private const int PanelStride = LastColumn + 1;
 
     public byte[] Generate(KpiReportData report, CancellationToken ct = default)
     {
@@ -66,11 +67,13 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
             var pillar = pillarGroup.First().Pillar;
             var sheetName = $"Pillar {++pillarNumber}";
             var ws = workbook.Worksheets.Add(sheetName);
-            Setup(ws);
-            Header(ws, report, "Strategic KPI Performance Report");
+            var panelCount = pillarGroup.GroupBy(x => x.Kpi.KpiId).Max(g => g.Count());
+            var sheetLastColumn = (panelCount - 1) * PanelStride + LastColumn;
+            Setup(ws, panelCount);
+            Header(ws, report, "Strategic KPI Performance Report", panelCount > 1 ? sheetLastColumn : 5);
             var title = WithCode(pillar.PillarCode, pillar.PillarName);
-            Band(ws, 5, 1, LastColumn, title, Dark, White, 15, 42);
-            Band(ws, 6, 1, LastColumn, "Back to overview", Pale, Dark, 10, 23);
+            Band(ws, 5, 1, sheetLastColumn, title, Dark, White, 15, 42);
+            Band(ws, 6, 1, sheetLastColumn, "Back to overview", Pale, Dark, 10, 23);
             ws.Cell(6, 1).SetHyperlink(new XLHyperlink(overview.Cell(1, 1)));
 
             Band(overview, indexRow, 1, LastColumn, $"{sheetName}  |  {title}",
@@ -81,18 +84,28 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
             foreach (var objectiveGroup in pillarGroup.GroupBy(x => x.Objective.ObjectiveId))
             {
                 var objective = objectiveGroup.First().Objective;
-                Band(ws, row++, 1, LastColumn, $"OBJECTIVE  |  {WithCode(objective.ObjectiveCode, objective.ObjectiveName)}",
+                Band(ws, row++, 1, sheetLastColumn, $"OBJECTIVE  |  {WithCode(objective.ObjectiveCode, objective.ObjectiveName)}",
                     Pale, Dark, 12, 42);
                 row++;
                 foreach (var kpiGroup in objectiveGroup.GroupBy(x => x.Kpi.KpiId))
                 {
                     ct.ThrowIfCancellationRequested();
                     var entries = kpiGroup.ToList();
-                    foreach (var entry in entries)
-                        WriteKpi(ws, ref row, entry, report.Years.Count > 1);
+                    var blockStart = row;
+                    var blockEnd = row;
+                    var compare = entries.Count > 1;
+                    var factRows = entries.Max(e => Math.Max(1, e.Facts.Count));
+                    for (var panel = 0; panel < entries.Count; panel++)
+                    {
+                        var panelRow = blockStart;
+                        WriteKpi(ws, ref panelRow, entries[panel], report.Years.Count > 1,
+                            1 + panel * PanelStride, compare ? factRows : 0);
+                        blockEnd = Math.Max(blockEnd, panelRow);
+                    }
+                    row = blockEnd;
                     if (report.IncludeGraphs)
                     {
-                        Band(ws, row++, 1, LastColumn, "PERFORMANCE CHARTS", Pale, Dark, 10, 24);
+                        Band(ws, row++, 1, (entries.Count - 1) * PanelStride + LastColumn, "PERFORMANCE CHARTS", Pale, Dark, 10, 24);
                         var candidates = entries.Select(e => ReportChart.Create(ws.Name, e, entries, PeriodLabel)).ToList();
                         // Use a shared chart scale only when units match (not a performance calculation).
                         if (candidates.Count > 1 && !string.IsNullOrWhiteSpace(entries[0].Plan.Unit) && entries.Select(e => e.Plan.Unit).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1)
@@ -102,13 +115,19 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
                             if (min < max)
                                 candidates = candidates.Select(c => c with { Min = min < 0 ? min * 1.1m : 0m, Max = max > 0 ? max * 1.1m : 0m }).ToList();
                         }
-                        foreach (var chart in candidates)
+                        const int chartRows = 19;
+                        for (var panel = 0; panel < candidates.Count; panel++)
                         {
-                            const int chartRows = 15;
-                            charts.Add(chart with { StartRow = row - 1, EndRow = row - 1 + chartRows });
-                            for (var r = 0; r < chartRows; r++) ws.Row(row + r).Height = 20;
-                            row += chartRows + 1;
+                            charts.Add(candidates[panel] with
+                            {
+                                StartRow = row - 1,
+                                EndRow = row - 1 + chartRows,
+                                StartColumn = panel * PanelStride,
+                                EndColumn = panel * PanelStride + LastColumn
+                            });
                         }
+                        for (var r = 0; r < chartRows; r++) ws.Row(row + r).Height = 22;
+                        row += chartRows + 1;
                     }
                 }
                 row++;
@@ -124,7 +143,7 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
         return charts.Count == 0 ? output.ToArray() : ExcelReportCharts.Add(output.ToArray(), charts, ct);
     }
 
-    private static void Setup(IXLWorksheet ws)
+    private static void Setup(IXLWorksheet ws, int panelCount = 1)
     {
         ws.ShowGridLines = false;
         ws.ShowZeros = true;
@@ -135,119 +154,130 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
         ws.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
         ws.TabColor = Green;
         var widths = new double[] { 19, 19, 19, 19, 19, 25 };
-        for (var i = 0; i < widths.Length; i++)
-            ws.Column(i + 1).Width = widths[i];
+        for (var panel = 0; panel < panelCount; panel++)
+        {
+            for (var i = 0; i < widths.Length; i++)
+                ws.Column(panel * PanelStride + i + 1).Width = widths[i];
+            if (panel < panelCount - 1) ws.Column(panel * PanelStride + LastColumn + 1).Width = 3;
+        }
         ws.SheetView.FreezeRows(3);
         ws.PageSetup.PageOrientation = XLPageOrientation.Landscape;
         ws.PageSetup.FitToPages(1, 0);
     }
 
-    private static void Header(IXLWorksheet ws, KpiReportData report, string title)
+    private static void Header(IXLWorksheet ws, KpiReportData report, string title, int headerLastColumn = 5)
     {
-        Band(ws, 1, 1, 5, "BADEA  /  STRATEGIC MONITORING", Dark, White, 12, 27);
-        Band(ws, 2, 1, 5, title, Dark, White, 20, 36);
-        Band(ws, 3, 1, 5,
+        Band(ws, 1, 1, headerLastColumn, "BADEA  /  STRATEGIC MONITORING", Dark, White, 12, 27);
+        Band(ws, 2, 1, headerLastColumn, title, Dark, White, 20, 36);
+        Band(ws, 3, 1, headerLastColumn,
             $"REPORTING YEAR  {report.Year}     |     Generated {report.GeneratedRiyadh.ToString("dd MMM yyyy HH:mm", CultureInfo.InvariantCulture)} Riyadh (UTC+03:00)",
             Green, White, 10, 24);
     }
 
-    private static void WriteKpi(IXLWorksheet ws, ref int row, KpiReportEntry entry, bool showYear)
+    private static void WriteKpi(IXLWorksheet ws, ref int row, KpiReportEntry entry, bool showYear, int firstColumn, int alignedFactRows)
     {
         var plan = entry.Plan;
-        Band(ws, row++, 1, LastColumn, WithCode(entry.Kpi.KpiCode, entry.Kpi.KpiName) + (showYear ? $"  |  {entry.Year}" : ""), Dark, White, 12, 44);
-        Pair(ws, row++, "Frequency", plan.Frequency, "Unit", plan.Unit);
-        Pair(ws, row++, "Annual target", plan.AnnualTarget, "Annual budget", plan.AnnualBudget);
-        Pair(ws, row++, "Priority", plan.Priority, "Target direction", plan.TargetDirection switch
+        var lastColumn = firstColumn + LastColumn - 1;
+        Band(ws, row++, firstColumn, lastColumn, WithCode(entry.Kpi.KpiCode, entry.Kpi.KpiName) + (showYear ? $"  |  {entry.Year}" : ""), Dark, White, 12, 44);
+        Pair(ws, row++, firstColumn, "Frequency", plan.Frequency, "Unit", plan.Unit);
+        Pair(ws, row++, firstColumn, "Annual target", plan.AnnualTarget, "Annual budget", plan.AnnualBudget);
+        Pair(ws, row++, firstColumn, "Priority", plan.Priority, "Target direction", plan.TargetDirection switch
         {
             1 => "Higher is better (1)",
             -1 => "Lower is better (-1)",
             _ => plan.TargetDirection.ToString(CultureInfo.InvariantCulture)
         });
-        Pair(ws, row++, "Owner", Person(plan.Owner, plan.OwnerEmpId), "Editor", Person(plan.Editor, plan.EditorEmpId));
-        Pair(ws, row++, "Editor 2", Person(plan.Editor2, plan.Editor2EmpId), "Year plan ID", plan.KpiYearPlanId.ToString(CultureInfo.InvariantCulture));
-        ws.Range(row - 1, 5, row - 1, LastColumn).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        Pair(ws, row++, firstColumn, "Owner", Person(plan.Owner, plan.OwnerEmpId), "Editor", Person(plan.Editor, plan.EditorEmpId));
+        Pair(ws, row++, firstColumn, "Editor 2", Person(plan.Editor2, plan.Editor2EmpId), "Year plan ID", plan.KpiYearPlanId.ToString(CultureInfo.InvariantCulture));
+        ws.Range(row - 1, firstColumn + 4, row - 1, lastColumn).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         row++;
 
-        WriteFiveYearTargets(ws, ref row, entry.FiveYearTarget, entry.Year);
+        WriteFiveYearTargets(ws, ref row, entry.FiveYearTarget, entry.Year, firstColumn, alignedFactRows > 0);
         row++;
 
         var headers = new[] { "Period", "Target", "Actual", "Forecast", "Budget", "Status" };
-        var heading = ws.Range(row, 1, row, LastColumn);
+        var heading = ws.Range(row, firstColumn, row, lastColumn);
         heading.Style.Fill.BackgroundColor = Green;
         heading.Style.Font.FontColor = White;
         heading.Style.Font.Bold = true;
         heading.Style.Alignment.WrapText = true;
         heading.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-        ws.Row(row).Height = 27;
+        SetRowHeight(ws, row, 27);
         for (var i = 0; i < headers.Length; i++)
-            Text(ws.Cell(row, i + 1), headers[i]);
+            Text(ws.Cell(row, firstColumn + i), headers[i]);
         row++;
 
         var factIndex = 0;
         foreach (var item in entry.Facts)
         {
             var fact = item.Fact;
-            var range = ws.Range(row, 1, row, LastColumn);
+            var range = ws.Range(row, firstColumn, row, lastColumn);
             range.Style.Fill.BackgroundColor = factIndex++ % 2 == 0 ? White : Stripe;
             range.Style.Border.BottomBorder = XLBorderStyleValues.Thin;
             range.Style.Border.BottomBorderColor = Line;
-            ws.Row(row).Height = 36;
+            SetRowHeight(ws, row, 36);
             range.Style.Alignment.WrapText = true;
             range.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-            Text(ws.Cell(row, 1), PeriodLabel(item.Period));
-            Number(ws.Cell(row, 2), fact.TargetValue);
-            Number(ws.Cell(row, 3), fact.ActualValue);
-            Number(ws.Cell(row, 4), fact.ForecastValue);
-            Number(ws.Cell(row, 5), fact.Budget);
-            ws.Cell(row, 3).Style.Font.Bold = true;
+            Text(ws.Cell(row, firstColumn), PeriodLabel(item.Period));
+            Number(ws.Cell(row, firstColumn + 1), fact.TargetValue);
+            Number(ws.Cell(row, firstColumn + 2), fact.ActualValue);
+            Number(ws.Cell(row, firstColumn + 3), fact.ForecastValue);
+            Number(ws.Cell(row, firstColumn + 4), fact.Budget);
+            ws.Cell(row, firstColumn + 2).Style.Font.Bold = true;
             var canonical = StatusPalette.Canonicalize(fact.StatusCode?.Trim());
             if (canonical.Length != 0)
             {
                 var visual = StatusPalette.Visual(canonical);
-                Text(ws.Cell(row, 6), visual.Label);
-                ws.Cell(row, 6).Style.Fill.BackgroundColor = XLColor.FromHtml(visual.Hex);
-                ws.Cell(row, 6).Style.Font.FontColor = canonical == "orange" ? Ink : White;
-                ws.Cell(row, 6).Style.Font.Bold = true;
+                Text(ws.Cell(row, firstColumn + 5), visual.Label);
+                ws.Cell(row, firstColumn + 5).Style.Fill.BackgroundColor = XLColor.FromHtml(visual.Hex);
+                ws.Cell(row, firstColumn + 5).Style.Font.FontColor = canonical == "orange" ? Ink : White;
+                ws.Cell(row, firstColumn + 5).Style.Font.Bold = true;
             }
             else if (!string.IsNullOrWhiteSpace(fact.StatusCode))
             {
-                Text(ws.Cell(row, 6), "Unmapped status");
+                Text(ws.Cell(row, firstColumn + 5), "Unmapped status");
             }
             row++;
         }
 
         if (entry.Facts.Count == 0)
-            Note(ws, row++, "No active periodic fact rows stored for this year plan.");
+            Note(ws, row++, "No active periodic fact rows stored for this year plan.", firstColumn);
+
+        // Pad the shorter fact table so comments and charts begin on shared rows.
+        for (var i = Math.Max(1, entry.Facts.Count); i < alignedFactRows; i++)
+            row++;
 
         row++;
-        Band(ws, row++, 1, LastColumn, "KPI COMMENT", Pale, Dark, 10, 22);
+        Band(ws, row++, firstColumn, lastColumn, "KPI COMMENT", Pale, Dark, 10, 22);
         if (string.IsNullOrEmpty(entry.Comment))
-            Note(ws, row++, "No comment stored.");
+            Note(ws, row++, "No comment stored.", firstColumn);
         else
             foreach (var part in CommentParts(entry.Comment))
             {
                 var height = Math.Min(400, Math.Max(32, 16 * (part.Length / 95 + part.Count(c => c == '\n') + part.Count(c => c == '\r') + 2)));
-                Band(ws, row++, 1, LastColumn, part, Stripe, Ink, 11, height, false);
+                Band(ws, row++, firstColumn, lastColumn, part, Stripe, Ink, 11, height, false);
             }
         row += 2;
     }
 
-    private static void WriteFiveYearTargets(IXLWorksheet ws, ref int row, KpiFiveYearTarget? target, int year)
+    private static void WriteFiveYearTargets(IXLWorksheet ws, ref int row, KpiFiveYearTarget? target, int year, int firstColumn, bool alignPanels)
     {
-        Band(ws, row++, 1, LastColumn, "FIVE-YEAR STRATEGIC TARGETS", Pale, Dark, 10, 24);
+        var lastColumn = firstColumn + LastColumn - 1;
+        Band(ws, row++, firstColumn, lastColumn, "FIVE-YEAR STRATEGIC TARGETS", Pale, Dark, 10, 24);
         if (target is null)
         {
-            Note(ws, row++, "No active five-year target plan stored for this reporting year.");
+            Note(ws, row++, "No active five-year target plan stored for this reporting year.", firstColumn);
+            if (alignPanels) row++;
             return;
         }
 
         var years = new[] { target.Period1, target.Period2, target.Period3, target.Period4, target.Period5 };
         var values = new[] { target.Period1Value, target.Period2Value, target.Period3Value, target.Period4Value, target.Period5Value };
-        Band(ws, row, 1, 1, "Year", Pale, Dark, 10, 26);
-        Band(ws, row + 1, 1, 1, "Target", Pale, Dark, 10, 32);
+        Band(ws, row, firstColumn, firstColumn, "Year", Pale, Dark, 10, 26);
+        Band(ws, row + 1, firstColumn, firstColumn, "Target", Pale, Dark, 10, 32);
         for (var i = 0; i < years.Length; i++)
         {
-            var column = i + 2;
+            var column = firstColumn + i + 1;
             var current = years[i] == year;
             var header = ws.Cell(row, column);
             if (years[i].HasValue) header.Value = years[i].GetValueOrDefault();
@@ -267,12 +297,12 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
         row += 2;
     }
 
-    private static void Pair(IXLWorksheet ws, int row, string label1, object? value1, string label2, object? value2)
+    private static void Pair(IXLWorksheet ws, int row, int firstColumn, string label1, object? value1, string label2, object? value2)
     {
-        Band(ws, row, 1, 1, label1, Pale, Muted, 10, 34);
-        Band(ws, row, 4, 4, label2, Pale, Muted, 10, 34);
-        Field(ws, row, 2, 3, value1);
-        Field(ws, row, 5, LastColumn, value2);
+        Band(ws, row, firstColumn, firstColumn, label1, Pale, Muted, 10, 34);
+        Band(ws, row, firstColumn + 3, firstColumn + 3, label2, Pale, Muted, 10, 34);
+        Field(ws, row, firstColumn + 1, firstColumn + 2, value1);
+        Field(ws, row, firstColumn + 4, firstColumn + LastColumn - 1, value2);
     }
 
     private static void Field(IXLWorksheet ws, int row, int from, int to, object? value)
@@ -305,12 +335,15 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
         range.Style.Font.FontSize = size;
         range.Style.Font.Bold = bold;
         range.Style.Alignment.WrapText = true;
-        ws.Row(row).Height = height;
+        SetRowHeight(ws, row, height);
         Text(ws.Cell(row, from), value);
     }
 
-    private static void Note(IXLWorksheet ws, int row, string value)
-        => Band(ws, row, 1, LastColumn, value, Stripe, Muted, 10, 30, false);
+    private static void SetRowHeight(IXLWorksheet ws, int row, double height)
+        => ws.Row(row).Height = Math.Max(ws.Row(row).Height, height);
+
+    private static void Note(IXLWorksheet ws, int row, string value, int firstColumn = 1)
+        => Band(ws, row, firstColumn, firstColumn + LastColumn - 1, value, Stripe, Muted, 10, 30, false);
 
     private static void Text(IXLCell cell, string? value)
     {
@@ -320,7 +353,7 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
     private static void Number(IXLCell cell, decimal? value)
     {
         if (value.HasValue) cell.Value = (double)value.Value;
-        cell.Style.NumberFormat.Format = NumberFormat;
+        cell.Style.NumberFormat.Format = value.HasValue && decimal.Truncate(value.Value) == value.Value ? "#,##0" : NumberFormat;
         cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
     }
 
