@@ -298,7 +298,8 @@
                                                                                            asp-action="Index">@Localizer["PriorityMatrix"]</a>
                                                                                     </li>
                                                                                     <li class="nav-item">
-                                                                                        <a class="nav-link" asp-controller="Reports" asp-action="Excel">
+                                                                                        <a class="nav-link" href="#kpiExcelReportModal" role="button" data-bs-toggle="modal"
+                                                                                           data-bs-target="#kpiExcelReportModal">
                                                                                             Excel Report
                                                                                         </a>
                                                                                     </li>
@@ -664,7 +665,10 @@
                                                                     })();
 
                                                             </script>
-
+                                                            @if (User?.Identity?.IsAuthenticated == true)
+                                                            {
+                                                                @await Html.PartialAsync("~/Views/Reports/_ExportModal.cshtml")
+                                                            }
                                                             @await RenderSectionAsync("Scripts", required: false)
                                                         </body>
 

@@ -23,6 +23,7 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
         using var workbook = new XLWorkbook();
         workbook.Properties.Title = $"BADEA Strategic KPI Performance Report | {report.Year}";
         workbook.Properties.Author = "BADEA | KPI Monitor";
+        var charts = new List<ReportChart>();
         var overview = workbook.Worksheets.Add("Overview");
         Setup(overview);
         Header(overview, report, "Strategic KPI Performance Report");
@@ -34,12 +35,18 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
         }
 
         Band(overview, 5, 1, LastColumn, "REPORT SCOPE", Dark, White, 11, 25);
-        Note(overview, 6, "Active KPI year plans and active hierarchy / period records for the current year only.");
+        Note(overview, 6, report.Years.Count == 1
+            ? "Active KPI year plans and active hierarchy / period records for the current year only."
+            : $"Selected years: {string.Join(", ", report.Years)}. Historical active year plans may include currently inactive KPIs or hierarchy records.");
         Note(overview, 7, "Source: KPI Monitor Oracle database. Official stored annual and five-year targets, actuals, forecasts, budgets, statuses and KPI comments.");
         Note(overview, 8, "Blank cells mean no stored value. Zero is a stored zero. Units are displayed as stored; values are not rescaled.");
-        Note(overview, 9, "No performance calculations, charts, historical actuals or pending approval changes are included.");
+        Note(overview, 9, report.Years.Count == 1 && !report.IncludeGraphs
+            ? "No performance calculations, charts, historical actuals or pending approval changes are included."
+            : $"No performance calculations or pending approval changes. Charts: {(report.IncludeGraphs ? "included" : "not included")}. Historical data: selected years only.");
         Note(overview, 10, "English headings and status labels; original database names and comments are retained without translation.");
-        Note(overview, 11, "Five-year targets are the stored year/value pairs from the newest active plan covering the reporting year.");
+        Note(overview, 11, report.Years.Count == 1
+            ? "Five-year targets are the stored year/value pairs from the newest active plan covering the reporting year."
+            : "Five-year targets are stored year/value pairs from the newest active plan covering each displayed year. Hierarchy uses current database names.");
         Band(overview, 12, 1, LastColumn, "STORED STATUS LEGEND", Dark, White, 11, 25);
         var statusCodes = new[] { StatusCodes.Ok, StatusCodes.CatchingUp, StatusCodes.NeedsAttention, StatusCodes.DataMissing };
         for (var i = 0; i < statusCodes.Length; i++)
@@ -77,22 +84,44 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
                 Band(ws, row++, 1, LastColumn, $"OBJECTIVE  |  {WithCode(objective.ObjectiveCode, objective.ObjectiveName)}",
                     Pale, Dark, 12, 42);
                 row++;
-                foreach (var entry in objectiveGroup)
+                foreach (var kpiGroup in objectiveGroup.GroupBy(x => x.Kpi.KpiId))
                 {
                     ct.ThrowIfCancellationRequested();
-                    WriteKpi(ws, ref row, entry, report.Year);
+                    var entries = kpiGroup.ToList();
+                    foreach (var entry in entries)
+                        WriteKpi(ws, ref row, entry, report.Years.Count > 1);
+                    if (report.IncludeGraphs)
+                    {
+                        Band(ws, row++, 1, LastColumn, "PERFORMANCE CHARTS", Pale, Dark, 10, 24);
+                        var candidates = entries.Select(e => ReportChart.Create(ws.Name, e, entries, PeriodLabel)).ToList();
+                        // Use a shared chart scale only when units match (not a performance calculation).
+                        if (candidates.Count > 1 && !string.IsNullOrWhiteSpace(entries[0].Plan.Unit) && entries.Select(e => e.Plan.Unit).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1)
+                        {
+                            var values = candidates.SelectMany(c => c.Series).SelectMany(s => s.Values).Where(v => v.HasValue).Select(v => v.GetValueOrDefault()).Append(0m).ToList();
+                            var min = values.Min(); var max = values.Max();
+                            if (min < max)
+                                candidates = candidates.Select(c => c with { Min = min < 0 ? min * 1.1m : 0m, Max = max > 0 ? max * 1.1m : 0m }).ToList();
+                        }
+                        foreach (var chart in candidates)
+                        {
+                            const int chartRows = 15;
+                            charts.Add(chart with { StartRow = row - 1, EndRow = row - 1 + chartRows });
+                            for (var r = 0; r < chartRows; r++) ws.Row(row + r).Height = 20;
+                            row += chartRows + 1;
+                        }
+                    }
                 }
                 row++;
             }
         }
 
         if (pillarNumber == 0)
-            Note(overview, indexRow, "No active KPI year plans were found for this reporting year.");
+            Note(overview, indexRow, report.Years.Count == 1 ? "No active KPI year plans were found for this reporting year." : "No active KPI year plans were found for the selected years.");
 
         ct.ThrowIfCancellationRequested();
         using var output = new MemoryStream();
         workbook.SaveAs(output);
-        return output.ToArray();
+        return charts.Count == 0 ? output.ToArray() : ExcelReportCharts.Add(output.ToArray(), charts, ct);
     }
 
     private static void Setup(IXLWorksheet ws)
@@ -122,10 +151,10 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
             Green, White, 10, 24);
     }
 
-    private static void WriteKpi(IXLWorksheet ws, ref int row, KpiReportEntry entry, int year)
+    private static void WriteKpi(IXLWorksheet ws, ref int row, KpiReportEntry entry, bool showYear)
     {
         var plan = entry.Plan;
-        Band(ws, row++, 1, LastColumn, WithCode(entry.Kpi.KpiCode, entry.Kpi.KpiName), Dark, White, 12, 44);
+        Band(ws, row++, 1, LastColumn, WithCode(entry.Kpi.KpiCode, entry.Kpi.KpiName) + (showYear ? $"  |  {entry.Year}" : ""), Dark, White, 12, 44);
         Pair(ws, row++, "Frequency", plan.Frequency, "Unit", plan.Unit);
         Pair(ws, row++, "Annual target", plan.AnnualTarget, "Annual budget", plan.AnnualBudget);
         Pair(ws, row++, "Priority", plan.Priority, "Target direction", plan.TargetDirection switch
@@ -139,7 +168,7 @@ public sealed class ExcelReportService(IWebHostEnvironment environment)
         ws.Range(row - 1, 5, row - 1, LastColumn).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
         row++;
 
-        WriteFiveYearTargets(ws, ref row, entry.FiveYearTarget, year);
+        WriteFiveYearTargets(ws, ref row, entry.FiveYearTarget, entry.Year);
         row++;
 
         var headers = new[] { "Period", "Target", "Actual", "Forecast", "Budget", "Status" };
